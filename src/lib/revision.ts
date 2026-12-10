@@ -29,6 +29,7 @@ export function createRevision(
       probe: cloneProbe(experiment.probe),
       sceneSpec: structuredClone(experiment.sceneSpec),
       ...(experiment.question ? { question: experiment.question } : {}),
+      ...(experiment.theories ? { theories: structuredClone(experiment.theories) } : {}),
       ...(experiment.brief ? { brief: structuredClone(experiment.brief) } : {}),
       ...(experiment.lens ? { lens: structuredClone(experiment.lens) } : {}),
     },

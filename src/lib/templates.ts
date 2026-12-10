@@ -6,6 +6,7 @@ export const FAMILY_LABEL: Record<ExperimentFamily, { zh: string; en: string }> 
   'black-box-room': { zh: '黑箱室', en: 'Black Box Room' },
   'chinese-room': { zh: '中文屋', en: 'Chinese Room' },
   'experience-machine': { zh: '体验机', en: 'Experience Machine' },
+  custom: { zh: '自定义', en: 'Custom' },
 }
 
 export interface ExperimentTemplate {
@@ -84,6 +85,7 @@ const EXPERIENCE_MACHINE_LABELS: VariantLabels = {
   },
 }
 
+// 三个示例，不是对思想实验的分类：它们共用同一套输入输出结构，只适合当作起点。
 export const EXPERIMENT_TEMPLATES: ExperimentTemplate[] = [
   {
     family: 'black-box-room',

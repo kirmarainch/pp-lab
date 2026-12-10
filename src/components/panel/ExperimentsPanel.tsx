@@ -154,7 +154,7 @@ export function ExperimentsPanel() {
                 }}
                 disabled={busy}
               >
-                从模板创建
+                从示例创建
               </button>
               <button
                 type="button"
@@ -265,7 +265,7 @@ export function ExperimentsPanel() {
                 <div className="exp-ai-gate">
                   <p>
                     AI 生成会用你自己的模型接口，把描述拆解成场景组件和条件开关。先在顶栏「连接
-                    AI」里填写密钥；不连接也可以用模板创建，再手动自定义。
+                    AI」里填写密钥；不连接也可以先从示例创建，再手动自定义。
                   </p>
                   <button
                     type="button"
@@ -282,8 +282,8 @@ export function ExperimentsPanel() {
               )
             ) : (
               <fieldset className="exp-template-fieldset">
-                <legend className="modal-field-label">选择模板</legend>
-                <div className="exp-template-grid" role="radiogroup" aria-label="实验模板">
+                <legend className="modal-field-label">选择一个示例</legend>
+                <div className="exp-template-grid" role="radiogroup" aria-label="示例">
                   {EXPERIMENT_TEMPLATES.map((template) => (
                     <label
                       key={template.family}
@@ -306,6 +306,10 @@ export function ExperimentsPanel() {
                     </label>
                   ))}
                 </div>
+                <p className="exp-note">
+                  这三个只是示例，不是对思想实验的分类：它们共用同一套输入输出结构。要做别的实验，用「用
+                  AI 生成」或先建示例再手动改场景。
+                </p>
               </fieldset>
             )}
 

@@ -1,6 +1,6 @@
 import { PROBE_PLACEHOLDER, resolveStanceById, type Stance } from './content'
 import { newId } from './id'
-import type { ExperimentLens, Probe, ProbeSuggestion, ProbeTurn, SceneSpec } from './schema'
+import type { ExperimentLens, Probe, ProbeSuggestion, ProbeTurn, SceneSpec, Theory } from './schema'
 
 const NO_PREMISE_TARGET = '（未开启任何前提：针对主张本身提问）'
 
@@ -9,6 +9,7 @@ interface ProbeInput {
   stanceId: string | null
   claim: string
   lens?: ExperimentLens | null
+  theories?: Theory[]
 }
 
 // 探针只针对用户开启的前提：被关闭的条件视为已排除，既不作为目标，也不进入 prompt。
@@ -63,7 +64,7 @@ export function runPremiseProbe(input: ProbeInput): Probe {
   const conditions = Object.fromEntries(
     input.sceneSpec.conditions.map((condition) => [condition.id, condition.value]),
   )
-  const stance = resolveStanceById(input.lens, input.stanceId)
+  const stance = resolveStanceById(input.lens, input.stanceId, input.theories ?? [])
   const targetConditionId = pickTargetConditionId(input.sceneSpec, stance)
   const targetCondition = input.sceneSpec.conditions.find(
     (condition) => condition.id === targetConditionId,
@@ -111,8 +112,9 @@ export function runLocalProbeReply(input: {
   stanceId: string | null
   sceneSpec: SceneSpec
   lens?: ExperimentLens | null
+  theories?: Theory[]
 }): LocalProbeReply {
-  const stance = resolveStanceById(input.lens, input.stanceId)
+  const stance = resolveStanceById(input.lens, input.stanceId, input.theories ?? [])
   const question = stance
     ? `（本地规则）这个立场还会追问：${stance.lens}`
     : '（本地规则）还没有选择立场，无法继续追问；可以先选一个立场，或连接 AI。'

@@ -6,6 +6,8 @@ export const ExperimentFamilySchema = z.enum([
   'black-box-room',
   'chinese-room',
   'experience-machine',
+  // 不属于前三类结构的实验用它，避免被硬归成黑箱室。
+  'custom',
 ])
 export type ExperimentFamily = z.infer<typeof ExperimentFamilySchema>
 
@@ -223,6 +225,22 @@ export const ExperimentLensSchema = z.object({
 })
 export type ExperimentLens = z.infer<typeof ExperimentLensSchema>
 
+export const TheorySchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1).max(40),
+  origin: z.enum(['ai', 'user']),
+  summary: z.string().max(240),
+  // 它会怎么看这个实验。
+  verdict: z.string().max(200).optional(),
+  // 它会质疑哪条前提（只允许指向已开启的前提）。
+  targetConditionId: z.string().optional(),
+  citations: z
+    .array(z.object({ citation: z.string().max(160), url: z.string().max(300) }))
+    .max(3)
+    .optional(),
+})
+export type Theory = z.infer<typeof TheorySchema>
+
 export const ExperimentSchema = z.object({
   id: z.string().min(1),
   title: z.string().min(1),
@@ -234,6 +252,7 @@ export const ExperimentSchema = z.object({
   claim: z.string(),
   stanceId: z.string().nullable(),
   probe: ProbeSchema.nullable(),
+  theories: z.array(TheorySchema).max(8).optional(),
   brief: ExperimentBriefSchema.optional(),
   lens: ExperimentLensSchema.optional(),
   createdAt: z.number(),
@@ -249,6 +268,7 @@ export const SnapshotSchema = z.object({
   // Optional so snapshots created by older app versions remain readable.
   sceneSpec: SceneSpecSchema.optional(),
   question: z.string().max(120).optional(),
+  theories: z.array(TheorySchema).max(8).optional(),
   brief: ExperimentBriefSchema.optional(),
   lens: ExperimentLensSchema.optional(),
 })

@@ -4,10 +4,12 @@ import { createSeedExperiment, initialConditionsNote } from './seed'
 import { createExperimentFromTemplate, FAMILY_LABEL } from './templates'
 import { newId } from './id'
 import { runPremiseProbe, runLocalProbeReply, createTurn, withTurns } from './probe'
+import { theoryStanceId } from './content'
 import {
   generateAiProbe,
   generateAiProbeReply,
   generateAiExperiment,
+  suggestTheories,
   loadAiConfig,
   loadApiKey,
   saveAiConfig,
@@ -18,7 +20,7 @@ import {
 import { assembleScene, createExperimentFromDraft, type SceneDraft } from './sceneDraft'
 import { setConditionValue } from './resolveScene'
 import { createRevision, nextRevisionNumber } from './revision'
-import type { Experiment, ExperimentBrief, ExperimentFamily, Probe, ProbeStatus, Revision, SceneSpec } from './schema'
+import type { Experiment, ExperimentBrief, ExperimentFamily, Probe, ProbeStatus, Revision, SceneSpec, Theory } from './schema'
 
 type SaveState = 'idle' | 'saving' | 'saved' | 'error'
 export type ProbeAction = 'revise' | 'retain'
@@ -77,6 +79,9 @@ interface LabStore {
   updateClaim: (claim: string) => void
   setQuestion: (question: string) => void
   setStance: (stanceId: string) => void
+  suggestTheories: () => Promise<{ ok: boolean; message?: string }>
+  addTheory: (input: { name: string; summary: string }) => boolean
+  removeTheory: (theoryId: string) => void
   runProbe: () => void
   replyToProbe: (reply: string) => Promise<boolean>
   applyProbeSuggestion: () => Promise<boolean>
@@ -410,6 +415,78 @@ export const useLabStore = create<LabStore>()((set, get) => {
       commit({ ...experiment, stanceId, updatedAt: Date.now() })
     },
 
+    suggestTheories: async () => {
+      const { experiment, aiKey, aiConfig } = get()
+      if (!experiment) return { ok: false, message: '还没有打开实验。' }
+      if (!aiKey) return { ok: false, message: '请先在顶栏「连接 AI」里填写密钥。' }
+      const question = (experiment.question ?? '').trim()
+      if (!question && !experiment.claim.trim()) {
+        return { ok: false, message: '先写下你想检验的问题，或一句主张。' }
+      }
+      if (get().revisionPending) return { ok: false, message: '正在写入版本，请稍候再试。' }
+      let generated
+      try {
+        generated = await suggestTheories(aiConfig, aiKey, {
+          question,
+          claim: experiment.claim,
+          sceneSpec: experiment.sceneSpec,
+        })
+      } catch (error) {
+        return { ok: false, message: error instanceof Error ? error.message : 'AI 推荐失败。' }
+      }
+      const current = get().experiment
+      if (!current || current.id !== experiment.id) return { ok: false, message: '实验已切换。' }
+      // AI 推荐整体替换，手写的理论保留。
+      const kept = (current.theories ?? []).filter((theory) => theory.origin === 'user')
+      const suggested: Theory[] = generated.map((theory) => ({
+        id: newId('theory'),
+        name: theory.name,
+        origin: 'ai',
+        summary: theory.summary,
+        ...(theory.verdict ? { verdict: theory.verdict } : {}),
+        ...(theory.targetConditionId ? { targetConditionId: theory.targetConditionId } : {}),
+        ...(theory.citations.length ? { citations: theory.citations } : {}),
+      }))
+      const theories = [...kept, ...suggested].slice(0, 8)
+      commit({ ...current, theories, updatedAt: Date.now() }, true)
+      notify(`AI 推荐了 ${suggested.length} 个理论，请自行核实出处。`)
+      return { ok: true }
+    },
+
+    addTheory: ({ name, summary }) => {
+      const experiment = get().experiment
+      if (!experiment || get().revisionPending) return false
+      const cleanName = name.trim().slice(0, 40)
+      const cleanSummary = summary.trim().slice(0, 240)
+      if (!cleanName) {
+        notify('请先写理论的名字。')
+        return false
+      }
+      const existing = experiment.theories ?? []
+      if (existing.length >= 8) {
+        notify('最多保留 8 个理论。')
+        return false
+      }
+      const theory: Theory = {
+        id: newId('theory'),
+        name: cleanName,
+        origin: 'user',
+        summary: cleanSummary,
+      }
+      commit({ ...experiment, theories: [...existing, theory], updatedAt: Date.now() })
+      notify(`已加入「${cleanName}」。`)
+      return true
+    },
+
+    removeTheory: (theoryId) => {
+      const experiment = get().experiment
+      if (!experiment?.theories || get().revisionPending) return
+      const theories = experiment.theories.filter((theory) => theory.id !== theoryId)
+      const stanceId =
+        experiment.stanceId === theoryStanceId(theoryId) ? null : experiment.stanceId
+      commit({ ...experiment, theories, stanceId, updatedAt: Date.now() })
+    },
+
     runProbe: () => {
       const experiment = get().experiment
       if (!experiment || get().revisionPending || get().probeRunningExperimentId !== null) return
@@ -418,6 +495,7 @@ export const useLabStore = create<LabStore>()((set, get) => {
         sceneSpec: experiment.sceneSpec,
         stanceId: experiment.stanceId,
         lens: experiment.lens,
+        theories: experiment.theories,
       })
       const { aiKey, aiConfig } = get()
       if (!aiKey) {
@@ -437,6 +515,7 @@ export const useLabStore = create<LabStore>()((set, get) => {
             targetConditionId: localProbe.targetConditionId,
             targetPremise: localProbe.targetPremise,
             lens: experiment.lens,
+            theories: experiment.theories,
           })
           const current = get().experiment
           // 生成期间用户可能切换了实验；结果只写回发起时的那个实验。
@@ -492,6 +571,7 @@ export const useLabStore = create<LabStore>()((set, get) => {
           stanceId: current.stanceId,
           sceneSpec: current.sceneSpec,
           lens: current.lens,
+          theories: current.theories,
         })
         const turns = [createTurn('ai', 'question', local.question)]
         if (local.suggestion) turns.push(createTurn('ai', 'suggestion', local.suggestion.text))
@@ -525,6 +605,7 @@ export const useLabStore = create<LabStore>()((set, get) => {
             targetConditionId: experiment.probe?.targetConditionId,
             turns: withReply.probe!.turns!.map((turn) => ({ role: turn.role, text: turn.text })),
             lens: experiment.lens,
+            theories: experiment.theories,
           })
           const current = get().experiment
           if (!current?.probe || current.id !== experimentId) return
@@ -695,6 +776,9 @@ export const useLabStore = create<LabStore>()((set, get) => {
           ...(revision.snapshot.question !== undefined
             ? { question: revision.snapshot.question }
             : {}),
+          ...(revision.snapshot.theories
+            ? { theories: structuredClone(revision.snapshot.theories) }
+            : {}),
           ...(revision.snapshot.brief ? { brief: structuredClone(revision.snapshot.brief) } : {}),
           ...(revision.snapshot.lens ? { lens: structuredClone(revision.snapshot.lens) } : {}),
           updatedAt: Date.now(),
@@ -798,7 +882,7 @@ export const useLabStore = create<LabStore>()((set, get) => {
           ...(generated.lens ? { lens: generated.lens, stanceId: generated.lens.id } : {}),
         }
       } catch {
-        return { ok: false, message: '生成的场景结构不合法，请重试或改用模板创建。' }
+        return { ok: false, message: '生成的场景结构不合法，请重试或改用示例创建。' }
       }
       try {
         await flushCurrentDraft()
@@ -855,7 +939,7 @@ export const useLabStore = create<LabStore>()((set, get) => {
           experiment,
           1,
           '初始状态',
-          `从模板「${FAMILY_LABEL[family].zh}」创建。`,
+          `从示例「${FAMILY_LABEL[family].zh}」创建。`,
         )
         await enqueueWrite(async () => {
           await db.transaction('rw', db.experiments, db.revisions, async () => {

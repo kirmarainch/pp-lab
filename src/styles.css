@@ -5639,3 +5639,117 @@ select.field-input {
   line-height: 1.7;
   color: var(--text-soft);
 }
+
+/* ---------- theories ---------- */
+
+.theory-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.theory-empty {
+  margin: 0;
+  font-size: 10.5px;
+  line-height: 1.7;
+  color: var(--muted);
+}
+
+.theory-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 10px 11px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.theory-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.theory-name {
+  font-family: var(--serif);
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+.theory-badge {
+  padding: 1px 5px;
+  border: 1px solid var(--line-strong);
+  font-size: 7.5px;
+  letter-spacing: 0.08em;
+  color: var(--faint);
+  white-space: nowrap;
+}
+
+.theory-badge.is-ai {
+  border-color: rgba(220, 169, 78, 0.34);
+  color: var(--amber);
+}
+
+.theory-badge.is-user {
+  border-color: rgba(99, 214, 226, 0.3);
+  color: var(--cyan);
+}
+
+.theory-remove {
+  margin-left: auto;
+  border: none;
+  background: none;
+  padding: 0 2px;
+  color: var(--faint);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.theory-remove:hover:not(:disabled) {
+  color: var(--vermilion);
+}
+
+.theory-summary {
+  margin: 0;
+  font-size: 10.5px;
+  line-height: 1.7;
+  color: var(--text-soft);
+}
+
+.theory-verdict {
+  margin: 0;
+  padding-left: 9px;
+  border-left: 2px solid var(--amber);
+  font-size: 10.5px;
+  line-height: 1.7;
+  color: var(--text);
+}
+
+.theory-cite {
+  font-size: 9px;
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.theory-cite:hover {
+  color: var(--cyan);
+}
+
+.theory-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.theory-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border: 1px dashed var(--line-strong);
+}
+
+.theory-summary-input {
+  resize: vertical;
+}

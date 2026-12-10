@@ -1,4 +1,4 @@
-import type { Experiment, ExperimentLens } from './schema'
+import type { Experiment, ExperimentLens, Theory } from './schema'
 
 export interface StanceSource {
   citation: string
@@ -17,6 +17,7 @@ export interface Stance {
   limitation: string
   sources: StanceSource[]
   probeTargetConditionId?: string
+  origin?: 'theory-user' | 'theory-ai' | 'classic' | 'lens'
 }
 
 // 内容草案：立场卡的结构已接通，具体措辞与来源仍可由用户逐条替换。
@@ -111,17 +112,61 @@ export const STANCE_BY_ID: Record<string, Stance> = Object.fromEntries(
 
 export const CUSTOM_LENS_ID = 'stance-custom'
 
+export const THEORY_STANCE_PREFIX = 'theory:'
+
+export function theoryStanceId(theoryId: string): string {
+  return `${THEORY_STANCE_PREFIX}${theoryId}`
+}
+
+/** 理论作为立场：正文来自用户或 AI 写的 summary / verdict，不另外编造。 */
+export function stanceFromTheory(theory: Theory): Stance {
+  const origin = theory.origin === 'ai' ? 'theory-ai' : 'theory-user'
+  return {
+    id: theoryStanceId(theory.id),
+    name: theory.name,
+    en: origin === 'theory-ai' ? 'AI SUGGESTED' : 'YOUR THEORY',
+    summary: theory.summary,
+    lens: theory.verdict
+      ? `从「${theory.name}」出发：${theory.verdict}`
+      : `「${theory.name}」会怎么看这个实验？`,
+    probeObjection:
+      theory.verdict ??
+      `从「${theory.name}」出发，你的实验需要先说明它和这个理论的关系。`,
+    commitments: [],
+    objections: [],
+    limitation:
+      origin === 'theory-ai'
+        ? '由 AI 推荐的立场，出处与概括请自行核实。'
+        : '由你自己写的立场。',
+    sources: theory.citations ?? [],
+    ...(theory.targetConditionId ? { probeTargetConditionId: theory.targetConditionId } : {}),
+    origin,
+  }
+}
+
 export function stancesFor(experiment: Experiment | null): Stance[] {
-  if (experiment?.lens) return [{ ...experiment.lens, sources: [] }, ...STANCES]
-  return STANCES
+  const theories = (experiment?.theories ?? []).map(stanceFromTheory)
+  const lens = experiment?.lens
+    ? [{ ...experiment.lens, sources: [], origin: 'lens' as const }]
+    : []
+  return [
+    ...theories,
+    ...lens,
+    ...STANCES.map((stance) => ({ ...stance, origin: 'classic' as const })),
+  ]
 }
 
 export function resolveStanceById(
   lens: ExperimentLens | null | undefined,
   stanceId: string | null,
+  theories: Theory[] = [],
 ): Stance | undefined {
   if (!stanceId) return undefined
-  if (lens && stanceId === lens.id) return { ...lens, sources: [] }
+  if (stanceId.startsWith(THEORY_STANCE_PREFIX)) {
+    const theory = theories.find((item) => theoryStanceId(item.id) === stanceId)
+    return theory ? stanceFromTheory(theory) : undefined
+  }
+  if (lens && stanceId === lens.id) return { ...lens, sources: [], origin: 'lens' }
   return STANCE_BY_ID[stanceId]
 }
 
@@ -129,7 +174,7 @@ export function resolveStance(
   experiment: Experiment | null,
   stanceId: string | null,
 ): Stance | undefined {
-  return resolveStanceById(experiment?.lens, stanceId)
+  return resolveStanceById(experiment?.lens, stanceId, experiment?.theories ?? [])
 }
 
 export const PROBE_STATUS_LABEL = {
