@@ -1,17 +1,16 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import type { Experiment } from '../../lib/schema'
 import {
-  CURRENT_EXPERIMENT_NODE_ID,
   MAP_NODE_KIND_META,
   MAP_RELATION_META,
   MAP_VIEWBOX,
-  seedStarMap,
-  type MapConditionTag,
   type MapEdge,
   type MapNode,
   type MapRelationType,
   type MapSource,
 } from '../../lib/starmap'
+import { buildDebateMap } from '../../lib/debateMap'
+import { useLabStore } from '../../lib/store'
 import { CloseIcon } from '../ui/Icons'
 
 type Selection = { kind: 'node'; id: string } | { kind: 'edge'; id: string }
@@ -69,48 +68,36 @@ export function ThoughtMap({ experiment }: { experiment: Experiment }) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const inspectorRef = useRef<HTMLDivElement>(null)
 
+  const setStance = useLabStore((state) => state.setStance)
+  const runProbe = useLabStore((state) => state.runProbe)
+  const revisionPending = useLabStore((state) => state.revisionPending)
+  const probeBusy = useLabStore((state) => state.probeRunningExperimentId !== null)
+
   const activeConditions = useMemo(
     () => new Set(experiment.sceneSpec.conditions.filter((condition) => condition.value).map((condition) => condition.id)),
     [experiment],
   )
 
-  const nodes = useMemo(
-    () =>
-      seedStarMap.nodes.map((node) =>
-        node.id === CURRENT_EXPERIMENT_NODE_ID
-          ? {
-              ...node,
-              title: experiment.title,
-              en: experiment.subtitle,
-              summary: experiment.claim.trim() || '（待填写）',
-              relevance: '当前实验本身；图谱中的其余节点都相对于它定位。',
-              conditionTags: experiment.sceneSpec.conditions
-                .filter((condition) => condition.value)
-                .map((condition) => condition.id as MapConditionTag),
-            }
-          : node,
-      ),
-    [experiment],
-  )
+  const map = useMemo(() => buildDebateMap(experiment), [experiment])
+  const nodes = map.nodes
+  const edges = map.edges
 
   const nodeById = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes])
   const sourceById = useMemo(
-    () => new Map(seedStarMap.sources.map((source) => [source.id, source])),
-    [],
+    () => new Map(map.sources.map((source) => [source.id, source])),
+    [map],
   )
 
   const selectedNode = selection?.kind === 'node' ? nodeById.get(selection.id) : undefined
   const selectedEdge =
-    selection?.kind === 'edge'
-      ? seedStarMap.edges.find((edge) => edge.id === selection.id)
-      : undefined
+    selection?.kind === 'edge' ? edges.find((edge) => edge.id === selection.id) : undefined
 
   const focusedNodeId = selectedNode?.id
   const focusedEdge = selectedEdge
   const relatedNodeIds = useMemo(() => {
     if (selectedNode) {
       const ids = new Set([selectedNode.id])
-      for (const edge of seedStarMap.edges) {
+      for (const edge of edges) {
         if (edge.from === selectedNode.id || edge.to === selectedNode.id) {
           ids.add(edge.from)
           ids.add(edge.to)
@@ -122,7 +109,7 @@ export function ThoughtMap({ experiment }: { experiment: Experiment }) {
       return new Set([selectedEdge.from, selectedEdge.to])
     }
     return null
-  }, [selectedNode, selectedEdge])
+  }, [selectedNode, selectedEdge, edges])
 
   useEffect(() => {
     if (!selection) return
@@ -203,7 +190,7 @@ export function ThoughtMap({ experiment }: { experiment: Experiment }) {
               <circle cx={600} cy={360} r={304} />
             </g>
 
-            {seedStarMap.edges.map((edge) => {
+            {edges.map((edge) => {
               const from = nodeById.get(edge.from)
               const to = nodeById.get(edge.to)
               if (!from || !to) return null
@@ -295,6 +282,12 @@ export function ThoughtMap({ experiment }: { experiment: Experiment }) {
         </div>
       </div>
 
+      {nodes.length === 1 && (
+        <p className="map-empty-hint">
+          星图会跟着这个实验生长：先在右侧写问题、加理论或运行探针，这里就会出现它们之间的关系。
+        </p>
+      )}
+
       <MapLegend />
 
       {selection && (
@@ -303,9 +296,15 @@ export function ThoughtMap({ experiment }: { experiment: Experiment }) {
           selection={selection}
           nodeById={nodeById}
           sourceById={sourceById}
+          edges={edges}
           experiment={experiment}
           onSelectEdge={selectEdge}
           onClose={() => setSelection(null)}
+          onRunFromTheory={(stanceId) => {
+            setStance(stanceId)
+            runProbe()
+          }}
+          runDisabled={revisionPending || probeBusy}
         />
       )}
     </div>
@@ -424,29 +423,32 @@ const MapInspector = ({
   selection,
   nodeById,
   sourceById,
+  edges,
   experiment,
   onSelectEdge,
   onClose,
+  onRunFromTheory,
+  runDisabled,
 }: {
   panelRef: RefObject<HTMLDivElement | null>
   selection: Selection
   nodeById: Map<string, MapNode>
   sourceById: Map<string, MapSource>
+  edges: MapEdge[]
   experiment: Experiment
   onSelectEdge: (id: string) => void
   onClose: () => void
+  onRunFromTheory: (stanceId: string) => void
+  runDisabled: boolean
 }) => {
   const node = selection.kind === 'node' ? nodeById.get(selection.id) : undefined
-  const edge =
-    selection.kind === 'edge'
-      ? seedStarMap.edges.find((item) => item.id === selection.id)
-      : undefined
+  const edge = selection.kind === 'edge' ? edges.find((item) => item.id === selection.id) : undefined
   const edgeMeta = edge ? MAP_RELATION_META[edge.type] : undefined
   const from = edge ? nodeById.get(edge.from) : undefined
   const to = edge ? nodeById.get(edge.to) : undefined
 
   const relatedEdges = node
-    ? seedStarMap.edges.filter((item) => item.from === node.id || item.to === node.id)
+    ? edges.filter((item) => item.from === node.id || item.to === node.id)
     : []
   const sources = node
     ? node.sourceIds.map((id) => sourceById.get(id)).filter((source): source is MapSource => Boolean(source))
@@ -488,6 +490,31 @@ const MapInspector = ({
             <div className="map-inspector-label">为什么与你有关</div>
             <p className="map-inspector-relevance">{node.relevance}</p>
           </div>
+          {node.kind === 'theory' && (
+            <div className="map-inspector-actions">
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                onClick={() => onRunFromTheory(node.id)}
+                disabled={runDisabled}
+              >
+                以此立场运行探针
+              </button>
+            </div>
+          )}
+          {node.kind === 'objection' && (
+            <div className="map-inspector-actions">
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  document.querySelector('.probe-card')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+                }}
+              >
+                跳到这一轮
+              </button>
+            </div>
+          )}
           {node.kind === 'experiment' && (
             <div className="map-inspector-block">
               <div className="map-inspector-label">当前条件</div>

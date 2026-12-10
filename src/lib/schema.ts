@@ -238,6 +238,8 @@ export const TheorySchema = z.object({
     .array(z.object({ citation: z.string().max(160), url: z.string().max(300) }))
     .max(3)
     .optional(),
+  // 与之在这个实验上给出相反判断的其他理论（按名字）。
+  conflictsWith: z.array(z.string().max(40)).max(4).optional(),
 })
 export type Theory = z.infer<typeof TheorySchema>
 

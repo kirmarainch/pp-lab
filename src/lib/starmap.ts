@@ -13,6 +13,7 @@ export type MapConditionTag = z.infer<typeof MapConditionTagSchema>
 export const MapNodeKindSchema = z.enum([
   'experiment',
   'theory',
+  'objection',
   'concept',
   'case',
   'thought-experiment',
@@ -27,6 +28,8 @@ export const MapRelationTypeSchema = z.enum([
   'support',
   'shared-topic',
   'proposed',
+  'conflict',
+  'stance',
 ])
 export type MapRelationType = z.infer<typeof MapRelationTypeSchema>
 
@@ -92,6 +95,22 @@ export const MAP_RELATION_META: Record<
     tone: 'amber',
     description: '系统提出、尚待文献核查的关联。',
   },
+  conflict: {
+    label: '对立',
+    en: 'Conflict',
+    fullLabel: '对立 / Conflict',
+    arrow: false,
+    tone: 'vermilion',
+    description: '两端对这个实验给出相反的判断。',
+  },
+  stance: {
+    label: '出自该立场',
+    en: 'From this stance',
+    fullLabel: '出自该立场 / From this stance',
+    arrow: true,
+    tone: 'amber',
+    description: '这一轮异议是以该立场提出的。',
+  },
 }
 
 export const MAP_NODE_KIND_META: Record<
@@ -100,6 +119,7 @@ export const MAP_NODE_KIND_META: Record<
 > = {
   experiment: { label: '当前实验', en: 'Current experiment', radius: 0 },
   theory: { label: '理论', en: 'Theory', radius: 34 },
+  objection: { label: '异议', en: 'Objection', radius: 28 },
   concept: { label: '概念', en: 'Concept', radius: 30 },
   case: { label: '案例', en: 'Case', radius: 30 },
   'thought-experiment': { label: '思想实验', en: 'Thought experiment', radius: 32 },
@@ -127,7 +147,8 @@ export const MapNodeSchema = z.object({
   summary: z.string().min(1),
   relevance: z.string().min(1),
   sourceIds: z.array(z.string()).default([]),
-  conditionTags: z.array(MapConditionTagSchema).default([]),
+  // 用真实条件 id：自定义实验的条件也要能点亮状态点。
+  conditionTags: z.array(z.string()).default([]),
   position: MapPointSchema,
 })
 export type MapNode = z.infer<typeof MapNodeSchema>

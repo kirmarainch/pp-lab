@@ -446,6 +446,7 @@ export const useLabStore = create<LabStore>()((set, get) => {
         ...(theory.verdict ? { verdict: theory.verdict } : {}),
         ...(theory.targetConditionId ? { targetConditionId: theory.targetConditionId } : {}),
         ...(theory.citations.length ? { citations: theory.citations } : {}),
+        ...(theory.conflictsWith.length ? { conflictsWith: theory.conflictsWith } : {}),
       }))
       const theories = [...kept, ...suggested].slice(0, 8)
       commit({ ...current, theories, updatedAt: Date.now() }, true)

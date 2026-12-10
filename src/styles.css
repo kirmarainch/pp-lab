@@ -5753,3 +5753,20 @@ select.field-input {
 .theory-summary-input {
   resize: vertical;
 }
+
+/* ---------- debate map ---------- */
+
+.map-empty-hint {
+  margin: 0;
+  padding: 0 18px 6px;
+  font-size: 10.5px;
+  line-height: 1.7;
+  color: var(--muted);
+  text-align: center;
+}
+
+.map-inspector-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
