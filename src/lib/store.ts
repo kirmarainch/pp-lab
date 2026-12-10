@@ -3,9 +3,10 @@ import { db } from './db'
 import { createSeedExperiment, initialConditionsNote } from './seed'
 import { createExperimentFromTemplate, FAMILY_LABEL } from './templates'
 import { newId } from './id'
-import { runPremiseProbe } from './probe'
+import { runPremiseProbe, runLocalProbeReply, createTurn, withTurns } from './probe'
 import {
   generateAiProbe,
+  generateAiProbeReply,
   generateAiExperiment,
   loadAiConfig,
   loadApiKey,
@@ -20,7 +21,7 @@ import { createRevision, nextRevisionNumber } from './revision'
 import type { Experiment, ExperimentBrief, ExperimentFamily, Probe, ProbeStatus, Revision, SceneSpec } from './schema'
 
 type SaveState = 'idle' | 'saving' | 'saved' | 'error'
-export type ProbeAction = 'respond' | 'revise' | 'retain'
+export type ProbeAction = 'revise' | 'retain'
 export type AiStatus = 'off' | 'untested' | 'connected' | 'error'
 
 export interface ExperimentSummary {
@@ -70,12 +71,16 @@ interface LabStore {
   aiPanelOpen: boolean
   experimentsPanelOpen: boolean
   sceneEditorOpen: boolean
-  probeRunning: boolean
+  probeRunningExperimentId: string | null
   hydrate: () => Promise<void>
   toggleCondition: (conditionId: string) => void
   updateClaim: (claim: string) => void
+  setQuestion: (question: string) => void
   setStance: (stanceId: string) => void
   runProbe: () => void
+  replyToProbe: (reply: string) => Promise<boolean>
+  applyProbeSuggestion: () => Promise<boolean>
+  dismissProbeSuggestion: () => void
   resolveProbe: (action: ProbeAction, response?: string, revisedClaim?: string) => Promise<boolean>
   saveVersion: (label: string, reason: string) => Promise<boolean>
   restoreRevision: (revisionId: string) => Promise<boolean>
@@ -84,11 +89,12 @@ interface LabStore {
   setExperimentsPanelOpen: (open: boolean) => void
   setSceneEditorOpen: (open: boolean) => void
   applySceneDraft: (draft: SceneDraft, brief?: ExperimentBrief) => Promise<boolean>
-  createExperimentFromAi: (
-    description: string,
-    titleOverride: string,
-    initialClaim?: string,
-  ) => Promise<{ ok: boolean; message?: string }>
+  createExperimentFromAi: (input: {
+    question: string
+    description?: string
+    title?: string
+    claim?: string
+  }) => Promise<{ ok: boolean; message?: string }>
   switchExperiment: (id: string) => Promise<boolean>
   createExperiment: (family: ExperimentFamily, title: string) => Promise<boolean>
   renameExperiment: (id: string, title: string, subtitle: string) => Promise<boolean>
@@ -100,19 +106,16 @@ interface LabStore {
 }
 
 const ACTION_LABEL: Record<ProbeAction, string> = {
-  respond: '回应异议',
   revise: '修订前提',
   retain: '保留异议',
 }
 
 const ACTION_STATUS: Record<ProbeAction, ProbeStatus> = {
-  respond: 'answered',
   revise: 'revised',
   retain: 'retained',
 }
 
 const ACTION_DEFAULT_REASON: Record<ProbeAction, string> = {
-  respond: '（待填写：回应）',
   revise: '（待填写：修订理由）',
   retain: '（待填写：保留理由）',
 }
@@ -310,22 +313,28 @@ export const useLabStore = create<LabStore>()((set, get) => {
     aiPanelOpen: false,
     experimentsPanelOpen: false,
     sceneEditorOpen: false,
-    probeRunning: false,
+    probeRunningExperimentId: null,
 
     hydrate: async () => {
       if (get().hydrated || hydrating) return
       hydrating = true
       try {
-        let all = await db.experiments.orderBy('updatedAt').reverse().toArray()
-        if (all.length === 0) {
-          const seed = createSeedExperiment()
-          await enqueueWrite(async () => {
-            await db.experiments.put(seed)
-          })
-          all = [seed]
-        }
+        const all = await db.experiments.orderBy('updatedAt').reverse().toArray()
         const activeId = loadActiveExperimentId()
         const active = all.find((item) => item.id === activeId) ?? all[0]
+        if (!active) {
+          // 首次进入：停在起点，由用户从问题或示例开始，不预设任何实验。
+          saveActiveExperimentId('')
+          set({
+            experiment: null,
+            revisions: [],
+            experiments: [],
+            selectedRevisionId: null,
+            hydrated: true,
+            saveState: 'saved',
+          })
+          return
+        }
         const loaded = await loadExperiment(active.id)
         if (!loaded) throw new Error('实验读取失败。')
         saveActiveExperimentId(active.id)
@@ -389,6 +398,12 @@ export const useLabStore = create<LabStore>()((set, get) => {
       commit({ ...experiment, claim, updatedAt: Date.now() })
     },
 
+    setQuestion: (question) => {
+      const experiment = get().experiment
+      if (!experiment || get().revisionPending || experiment.question === question) return
+      commit({ ...experiment, question, updatedAt: Date.now() })
+    },
+
     setStance: (stanceId) => {
       const experiment = get().experiment
       if (!experiment || get().revisionPending || experiment.stanceId === stanceId) return
@@ -397,7 +412,7 @@ export const useLabStore = create<LabStore>()((set, get) => {
 
     runProbe: () => {
       const experiment = get().experiment
-      if (!experiment || get().revisionPending || get().probeRunning) return
+      if (!experiment || get().revisionPending || get().probeRunningExperimentId !== null) return
       const localProbe = runPremiseProbe({
         claim: experiment.claim,
         sceneSpec: experiment.sceneSpec,
@@ -410,8 +425,8 @@ export const useLabStore = create<LabStore>()((set, get) => {
         notify('探针已生成。')
         return
       }
-      set({ probeRunning: true })
       const experimentId = experiment.id
+      set({ probeRunningExperimentId: experimentId })
       void (async () => {
         try {
           const generated = await generateAiProbe(aiConfig, aiKey, {
@@ -419,6 +434,7 @@ export const useLabStore = create<LabStore>()((set, get) => {
             claim: experiment.claim,
             sceneSpec: experiment.sceneSpec,
             stanceId: experiment.stanceId,
+            targetConditionId: localProbe.targetConditionId,
             targetPremise: localProbe.targetPremise,
             lens: experiment.lens,
           })
@@ -431,6 +447,10 @@ export const useLabStore = create<LabStore>()((set, get) => {
             question: generated.question,
             origin: 'ai',
             model: aiConfig.model.trim(),
+            turns: [
+              createTurn('ai', 'objection', generated.objection),
+              createTurn('ai', 'question', generated.question),
+            ],
           }
           commit({ ...current, probe, updatedAt: Date.now() }, true)
           notify('AI 探针已生成。')
@@ -441,19 +461,157 @@ export const useLabStore = create<LabStore>()((set, get) => {
           commit({ ...current, probe: localProbe, updatedAt: Date.now() }, true)
           notify(`${message} 已改用本地探针。`)
         } finally {
-          set({ probeRunning: false })
+          if (get().probeRunningExperimentId === experimentId) {
+            set({ probeRunningExperimentId: null })
+          }
         }
       })()
+    },
+
+    replyToProbe: async (reply) => {
+      const { experiment, revisionPending, probeRunningExperimentId } = get()
+      if (!experiment?.probe || experiment.probe.status !== 'open') return false
+      if (revisionPending || probeRunningExperimentId !== null) return false
+      const text = reply.trim()
+      if (!text) {
+        notify('请先写下你的回应。')
+        return false
+      }
+
+      // 回应只是对话的一轮：不终结探针，也不写版本。
+      const withReply: Experiment = {
+        ...experiment,
+        probe: withTurns(experiment.probe, [createTurn('user', 'reply', text)]),
+        updatedAt: Date.now(),
+      }
+      commit(withReply, true)
+
+      const appendLocal = (current: Experiment, message: string) => {
+        const local = runLocalProbeReply({
+          probe: current.probe!,
+          stanceId: current.stanceId,
+          sceneSpec: current.sceneSpec,
+          lens: current.lens,
+        })
+        const turns = [createTurn('ai', 'question', local.question)]
+        if (local.suggestion) turns.push(createTurn('ai', 'suggestion', local.suggestion.text))
+        const probe = withTurns(current.probe!, turns)
+        commit(
+          {
+            ...current,
+            probe: local.suggestion ? { ...probe, suggestion: local.suggestion } : probe,
+            updatedAt: Date.now(),
+          },
+          true,
+        )
+        notify(message)
+      }
+
+      const { aiKey, aiConfig } = get()
+      if (!aiKey) {
+        appendLocal(withReply, '已追加一轮（本地规则）。')
+        return true
+      }
+
+      const experimentId = experiment.id
+      set({ probeRunningExperimentId: experimentId })
+      void (async () => {
+        try {
+          const generated = await generateAiProbeReply(aiConfig, aiKey, {
+            title: experiment.title,
+            claim: experiment.claim,
+            sceneSpec: experiment.sceneSpec,
+            stanceId: experiment.stanceId,
+            targetConditionId: experiment.probe?.targetConditionId,
+            turns: withReply.probe!.turns!.map((turn) => ({ role: turn.role, text: turn.text })),
+            lens: experiment.lens,
+          })
+          const current = get().experiment
+          if (!current?.probe || current.id !== experimentId) return
+          const turns = []
+          if (generated.objection) turns.push(createTurn('ai', 'objection', generated.objection))
+          turns.push(createTurn('ai', 'question', generated.question))
+          if (generated.suggestion) {
+            turns.push(createTurn('ai', 'suggestion', generated.suggestion.text))
+          }
+          const probe = withTurns(current.probe, turns)
+          commit(
+            {
+              ...current,
+              probe: generated.suggestion ? { ...probe, suggestion: generated.suggestion } : probe,
+              updatedAt: Date.now(),
+            },
+            true,
+          )
+          notify('AI 已回应。')
+        } catch (error) {
+          const message = error instanceof Error ? error.message : 'AI 追问失败。'
+          const current = get().experiment
+          if (!current?.probe || current.id !== experimentId) return
+          appendLocal(current, `${message} 已改用本地追问。`)
+        } finally {
+          if (get().probeRunningExperimentId === experimentId) {
+            set({ probeRunningExperimentId: null })
+          }
+        }
+      })()
+      return true
+    },
+
+    applyProbeSuggestion: async () => {
+      const { experiment, revisionPending } = get()
+      if (revisionPending || !experiment?.probe?.suggestion) return false
+      return commitRevision((current, revisions) => {
+        const suggestion = current.probe?.suggestion
+        if (!suggestion) return null
+        let sceneSpec = current.sceneSpec
+        const applied: string[] = []
+        for (const change of suggestion.conditionChanges ?? []) {
+          const condition = sceneSpec.conditions.find((item) => item.id === change.conditionId)
+          // 只允许关闭已开启的前提：替用户打开被排除的前提不在建议范围内。
+          if (!condition || condition.value === change.value || change.value) continue
+          sceneSpec = setConditionValue(sceneSpec, change.conditionId, change.value)
+          applied.push(`关闭「${condition.label}」`)
+        }
+        const rewrite = suggestion.claimRewrite?.trim()
+        const claim = rewrite && rewrite !== current.claim ? rewrite : current.claim
+        if (applied.length === 0 && claim === current.claim) return null
+        const next: Experiment = {
+          ...current,
+          claim,
+          sceneSpec,
+          probe: { ...current.probe!, suggestion: undefined },
+          updatedAt: Date.now(),
+        }
+        const version = nextRevisionNumber(revisions)
+        const reason = [
+          applied.length ? applied.join('、') : null,
+          claim !== current.claim ? '改写主张' : null,
+        ]
+          .filter(Boolean)
+          .join('；')
+        return {
+          experiment: next,
+          revision: createRevision(next, version, '采纳探针建议', `按探针建议${reason}。`),
+          notification: `已采纳建议，记入 v${padVersion(version)}。`,
+        }
+      }, '无法写入本地存储，本次采纳未保存。')
+    },
+
+    dismissProbeSuggestion: () => {
+      const experiment = get().experiment
+      if (!experiment?.probe?.suggestion || get().revisionPending) return
+      commit({
+        ...experiment,
+        probe: { ...experiment.probe, suggestion: undefined },
+        updatedAt: Date.now(),
+      })
     },
 
     resolveProbe: async (action, response, revisedClaim) => {
       const { experiment, revisionPending } = get()
       if (revisionPending || !experiment?.probe) return false
       const text = response?.trim()
-      if (action === 'respond' && !text) {
-        notify('请先填写回应。')
-        return false
-      }
       const claim = revisedClaim?.trim()
       if (action === 'revise' && (!claim || claim === experiment.claim.trim())) {
         return false
@@ -512,19 +670,33 @@ export const useLabStore = create<LabStore>()((set, get) => {
         const revision = revisions.find((item) => item.id === revisionId)
         if (!revision) return null
         const conditions = revision.snapshot.conditions
-        const sceneSpec = {
-          ...experiment.sceneSpec,
-          conditions: experiment.sceneSpec.conditions.map((condition) => ({
-            ...condition,
-            value: conditions[condition.id] ?? condition.value,
-          })),
-        }
+        const sceneSpec = revision.snapshot.sceneSpec
+          ? structuredClone(revision.snapshot.sceneSpec)
+          : {
+              ...experiment.sceneSpec,
+              conditions: experiment.sceneSpec.conditions.map((condition) => ({
+                ...condition,
+                value: conditions[condition.id] ?? condition.value,
+              })),
+            }
         const restored: Experiment = {
           ...experiment,
+          ...(revision.snapshot.sceneSpec
+            ? {
+                title: revision.snapshot.sceneSpec.title,
+                subtitle: revision.snapshot.sceneSpec.subtitle,
+                family: revision.snapshot.sceneSpec.family,
+              }
+            : {}),
           claim: revision.snapshot.claim,
           stanceId: revision.snapshot.stanceId,
           sceneSpec,
           probe: cloneProbe(revision.snapshot.probe),
+          ...(revision.snapshot.question !== undefined
+            ? { question: revision.snapshot.question }
+            : {}),
+          ...(revision.snapshot.brief ? { brief: structuredClone(revision.snapshot.brief) } : {}),
+          ...(revision.snapshot.lens ? { lens: structuredClone(revision.snapshot.lens) } : {}),
           updatedAt: Date.now(),
         }
         const version = nextRevisionNumber(revisions)
@@ -592,17 +764,21 @@ export const useLabStore = create<LabStore>()((set, get) => {
       }, '无法写入本地存储，场景修改未保存。')
     },
 
-    createExperimentFromAi: async (description, titleOverride, initialClaim = '') => {
+    createExperimentFromAi: async ({ question, description = '', title = '', claim = '' }) => {
       const { aiKey, aiConfig } = get()
       if (!aiKey) return { ok: false, message: '请先在顶栏「连接 AI」里填写密钥。' }
-      const cleanDescription = description.trim().slice(0, 600)
-      if (cleanDescription.length < 10) {
-        return { ok: false, message: '描述太短了：至少写 10 个字，说清楚实验里有什么、争的是什么。' }
+      const cleanQuestion = question.trim().slice(0, 120)
+      if (cleanQuestion.length < 4) {
+        return { ok: false, message: '问题太短了：至少写 4 个字，说清楚你想检验什么。' }
       }
       if (get().revisionPending) return { ok: false, message: '正在写入版本，请稍候再试。' }
       let generated: Awaited<ReturnType<typeof generateAiExperiment>>
       try {
-        generated = await generateAiExperiment(aiConfig, aiKey, cleanDescription, initialClaim)
+        generated = await generateAiExperiment(aiConfig, aiKey, {
+          question: cleanQuestion,
+          description: description.trim().slice(0, 600),
+          initialClaim: claim.trim().slice(0, 280),
+        })
       } catch (error) {
         return {
           ok: false,
@@ -610,12 +786,13 @@ export const useLabStore = create<LabStore>()((set, get) => {
         }
       }
       let draft = generated.scene
-      const cleanOverride = titleOverride.trim().slice(0, 40)
+      const cleanOverride = title.trim().slice(0, 40)
       if (cleanOverride) draft = { ...draft, title: cleanOverride }
       let experiment: Experiment
       try {
         experiment = {
           ...createExperimentFromDraft(draft),
+          question: cleanQuestion,
           claim: generated.claimDraft,
           brief: generated.brief,
           ...(generated.lens ? { lens: generated.lens, stanceId: generated.lens.id } : {}),
@@ -629,7 +806,7 @@ export const useLabStore = create<LabStore>()((set, get) => {
           experiment,
           1,
           '初始状态',
-          `由 AI（${aiConfig.model.trim()}）根据描述生成。`,
+          `由 AI（${aiConfig.model.trim()}）围绕问题「${cleanQuestion}」生成。`,
         )
         await enqueueWrite(async () => {
           await db.transaction('rw', db.experiments, db.revisions, async () => {

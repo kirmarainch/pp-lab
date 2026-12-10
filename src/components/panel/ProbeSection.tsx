@@ -1,18 +1,24 @@
 import { useEffect, useRef, useState } from 'react'
 import { PROBE_STATUS_LABEL, resolveStance } from '../../lib/content'
+import { probeTurns } from '../../lib/probe'
 import { useLabStore, type ProbeAction } from '../../lib/store'
 import { ArrowRightIcon, ProbeIcon } from '../ui/Icons'
 
 export function ProbeSection() {
   const experiment = useLabStore((state) => state.experiment)
   const runProbe = useLabStore((state) => state.runProbe)
+  const replyToProbe = useLabStore((state) => state.replyToProbe)
+  const applyProbeSuggestion = useLabStore((state) => state.applyProbeSuggestion)
+  const dismissProbeSuggestion = useLabStore((state) => state.dismissProbeSuggestion)
   const resolveProbe = useLabStore((state) => state.resolveProbe)
-  const probeRunning = useLabStore((state) => state.probeRunning)
+  const probeRunningExperimentId = useLabStore((state) => state.probeRunningExperimentId)
+  const probeRunning = probeRunningExperimentId === experiment?.id
+  const probeBusy = probeRunningExperimentId !== null
   const aiKey = useLabStore((state) => state.aiKey)
 
   const revisionPending = useLabStore((state) => state.revisionPending)
   const sectionRef = useRef<HTMLElement>(null)
-  const [mode, setMode] = useState<'idle' | 'respond' | 'revise'>('idle')
+  const [mode, setMode] = useState<'idle' | 'reply' | 'revise'>('idle')
   const [revisedClaim, setRevisedClaim] = useState('')
   const [response, setResponse] = useState('')
   const [pending, setPending] = useState(false)
@@ -42,6 +48,13 @@ export function ProbeSection() {
     ? conditions.find((condition) => condition.id === probe.targetConditionId)
     : undefined
 
+  // 卡片展示最新一轮异议与追问；更早的轮次放进对话记录。
+  const turns = probe ? probeTurns(probe) : []
+  const latestObjection = [...turns].reverse().find((turn) => turn.kind === 'objection')
+  const latestQuestion = [...turns].reverse().find((turn) => turn.kind === 'question')
+  const thread = turns.filter((turn) => turn !== latestObjection && turn !== latestQuestion)
+  const suggestion = probe?.suggestion
+
   const handleAction = async (action: ProbeAction, text?: string) => {
     if (pending || revisionPending) return
     setPending(true)
@@ -51,6 +64,30 @@ export function ProbeSection() {
         setMode('idle')
         setResponse('')
       }
+    } finally {
+      setPending(false)
+    }
+  }
+
+  const handleReply = async () => {
+    if (pending || revisionPending || probeBusy) return
+    setPending(true)
+    try {
+      const sent = await replyToProbe(response)
+      if (sent) {
+        setMode('idle')
+        setResponse('')
+      }
+    } finally {
+      setPending(false)
+    }
+  }
+
+  const handleApply = async () => {
+    if (pending || revisionPending) return
+    setPending(true)
+    try {
+      await applyProbeSuggestion()
     } finally {
       setPending(false)
     }
@@ -75,7 +112,7 @@ export function ProbeSection() {
 
       {!probe ? (
         <>
-          <button type="button" className={`probe-launch ${probeRunning ? 'is-running' : ''}`} onClick={handleRunProbe} aria-busy={probeRunning} disabled={pending || revisionPending || probeRunning || mode !== 'idle'}>
+          <button type="button" className={`probe-launch ${probeRunning ? 'is-running' : ''}`} onClick={handleRunProbe} aria-busy={probeRunning} disabled={pending || revisionPending || probeBusy || mode !== 'idle'}>
             <span className="launch-label">
               <ProbeIcon />
               {probeRunning ? '正在生成异议…' : aiKey ? '让 AI 对当前前提运行探针' : '对当前前提运行探针'}
@@ -143,8 +180,8 @@ export function ProbeSection() {
                 <button
                   type="button"
                   className="btn btn-primary"
-                  onClick={() => setMode('respond')}
-                  disabled={pending || revisionPending}
+                  onClick={() => setMode('reply')}
+                  disabled={pending || revisionPending || probeBusy}
                 >
                   回应
                 </button>
@@ -155,7 +192,7 @@ export function ProbeSection() {
                     setRevisedClaim(experiment.claim)
                     setMode('revise')
                   }}
-                  disabled={pending || revisionPending}
+                  disabled={pending || revisionPending || probeBusy}
                 >
                   修改前提
                 </button>
@@ -163,7 +200,7 @@ export function ProbeSection() {
                   type="button"
                   className="btn"
                   onClick={() => void handleAction('retain')}
-                  disabled={pending || revisionPending}
+                  disabled={pending || revisionPending || probeBusy}
                 >
                   保留异议
                 </button>
@@ -179,7 +216,7 @@ export function ProbeSection() {
                     onChange={(event) => setRevisedClaim(event.target.value)}
                     maxLength={280}
                     aria-label="你的判断"
-                    disabled={pending || revisionPending}
+                    disabled={pending}
                     autoFocus
                   />
                 )}
@@ -187,29 +224,45 @@ export function ProbeSection() {
                   className="response-input"
                   value={response}
                   onChange={(event) => setResponse(event.target.value)}
-                  placeholder="（待填写）"
-                  aria-label="你的回应"
-                  disabled={pending || revisionPending}
-                  autoFocus={mode === 'respond'}
+                  placeholder={mode === 'reply' ? '写下你的回应，探针会就同一问题继续追问' : '（待填写）'}
+                  aria-label={mode === 'reply' ? '你的回应' : '你的理由'}
+                  disabled={pending}
+                  autoFocus={mode === 'reply'}
                 />
+                {mode === 'reply' && (
+                  <p className="probe-reply-hint">
+                    回应只会追加一轮对话，不会终结探针；想收束时选「保留异议」或「修改前提」。
+                  </p>
+                )}
                 <div className="response-actions">
                   <button
                     type="button"
                     className="btn btn-sm btn-ghost"
                     onClick={() => setMode('idle')}
-                    disabled={pending || revisionPending}
+                    disabled={pending}
                   >
                     取消
                   </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-primary"
-                    onClick={() => void handleAction(mode === 'revise' ? 'revise' : 'respond', response)}
-                    disabled={pending || revisionPending || !response.trim() ||
-                      (mode === 'revise' && (!revisedClaim.trim() || revisedClaim.trim() === experiment.claim.trim()))}
-                  >
-                    记入反例轨道
-                  </button>
+                  {mode === 'reply' ? (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-primary"
+                      onClick={() => void handleReply()}
+                      disabled={pending || revisionPending || probeBusy || !response.trim()}
+                    >
+                      {aiKey ? '发送并让 AI 追问' : '发送'}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-primary"
+                      onClick={() => void handleAction('revise', response)}
+                      disabled={pending || revisionPending || !response.trim() ||
+                        (!revisedClaim.trim() || revisedClaim.trim() === experiment.claim.trim())}
+                    >
+                      记入反例轨道
+                    </button>
+                  )}
                 </div>
               </div>
             )}
@@ -222,9 +275,61 @@ export function ProbeSection() {
             )}
           </div>
 
+          {suggestion && (
+            <div className="probe-suggestion">
+              <div className="probe-suggestion-head">修改建议 · 需要你确认</div>
+              <p className="probe-suggestion-text">{suggestion.text}</p>
+              {suggestion.claimRewrite && (
+                <p className="probe-suggestion-line">
+                  <span className="probe-suggestion-label">改写主张</span>
+                  {suggestion.claimRewrite}
+                </p>
+              )}
+              {(suggestion.conditionChanges ?? []).map((change) => {
+                const condition = conditions.find((item) => item.id === change.conditionId)
+                if (!condition) return null
+                return (
+                  <p key={change.conditionId} className="probe-suggestion-line">
+                    <span className="probe-suggestion-label">关闭「{condition.label}」</span>
+                    {change.why}
+                  </p>
+                )
+              })}
+              <div className="probe-suggestion-actions">
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  onClick={() => void handleApply()}
+                  disabled={pending || revisionPending || probeBusy}
+                >
+                  采纳并记入版本
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-ghost"
+                  onClick={dismissProbeSuggestion}
+                  disabled={pending || revisionPending || probeBusy}
+                >
+                  不采纳
+                </button>
+              </div>
+            </div>
+          )}
+
+          {thread.length > 0 && (
+            <ol className="probe-thread" aria-label="对话记录">
+              {thread.map((turn) => (
+                <li key={turn.id} className={`probe-turn is-${turn.role}`}>
+                  <span className="probe-turn-role">{turn.role === 'ai' ? '探针' : '你'}</span>
+                  <span className="probe-turn-text">{turn.text}</span>
+                </li>
+              ))}
+            </ol>
+          )}
+
           {stale && <div className="stale-note">快照已过期。</div>}
 
-          <button type="button" className={`probe-launch ${probeRunning ? 'is-running' : ''}`} onClick={handleRunProbe} aria-busy={probeRunning} disabled={pending || revisionPending || probeRunning || mode !== 'idle'}>
+          <button type="button" className={`probe-launch ${probeRunning ? 'is-running' : ''}`} onClick={handleRunProbe} aria-busy={probeRunning} disabled={pending || revisionPending || probeBusy || mode !== 'idle'}>
             <span className="launch-label">
               <ProbeIcon />
               {probeRunning ? '正在生成异议…' : stale ? '对当前前提重新探针' : '再运行一次探针'}

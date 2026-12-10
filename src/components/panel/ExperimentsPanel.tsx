@@ -22,6 +22,7 @@ export function ExperimentsPanel() {
 
   const titleId = useId()
   const nameId = useId()
+  const aiQuestionId = useId()
   const aiDescriptionId = useId()
   const aiClaimId = useId()
   const renameTitleId = useId()
@@ -31,6 +32,7 @@ export function ExperimentsPanel() {
   const [createMode, setCreateMode] = useState<'template' | 'ai'>('template')
   const [createTitle, setCreateTitle] = useState('')
   const [createFamily, setCreateFamily] = useState<ExperimentFamily>('black-box-room')
+  const [aiQuestion, setAiQuestion] = useState('')
   const [aiDescription, setAiDescription] = useState('')
   const [aiInitialClaim, setAiInitialClaim] = useState('')
   const [createError, setCreateError] = useState('')
@@ -70,15 +72,20 @@ export function ExperimentsPanel() {
         setCreateError('请先连接 AI。')
         return
       }
-      if (aiDescription.trim().length < 10) {
-        setCreateError('描述至少写 10 个字，说清楚实验里有什么、争的是什么。')
+      if (aiQuestion.trim().length < 4) {
+        setCreateError('问题至少写 4 个字，说清楚你想检验什么。')
         return
       }
       setCreateError('')
       setBusy(true)
       void (async () => {
         try {
-          const result = await createExperimentFromAi(aiDescription, createTitle, aiInitialClaim)
+          const result = await createExperimentFromAi({
+            question: aiQuestion,
+            description: aiDescription,
+            title: createTitle,
+            claim: aiInitialClaim,
+          })
           if (result.ok) close()
           else setCreateError(result.message ?? 'AI 生成失败，请重试。')
         } finally {
@@ -162,6 +169,29 @@ export function ExperimentsPanel() {
               </button>
             </div>
 
+            {createMode === 'ai' && aiKey && (
+              <label className="modal-field" htmlFor={aiQuestionId}>
+                <span className="modal-field-label">
+                  <span>你想检验什么问题？</span>
+                  <span>{aiQuestion.length}/120</span>
+                </span>
+                <textarea
+                  id={aiQuestionId}
+                  className="field-input exp-ai-question"
+                  value={aiQuestion}
+                  onChange={(event) => {
+                    setAiQuestion(event.target.value)
+                    if (createError) setCreateError('')
+                  }}
+                  placeholder="写下你想检验的问题，场景和质询视角都会围绕它展开。"
+                  maxLength={120}
+                  rows={2}
+                  autoFocus
+                  disabled={busy}
+                />
+              </label>
+            )}
+
             <label className="modal-field" htmlFor={nameId}>
               <span className="modal-field-label">
                 <span>实验名称</span>
@@ -177,7 +207,7 @@ export function ExperimentsPanel() {
                 }}
                 placeholder="给实验起个名字，例如「机器能理解吗」"
                 maxLength={40}
-                autoFocus
+                autoFocus={createMode === 'template'}
                 disabled={busy}
               />
             </label>
@@ -191,7 +221,7 @@ export function ExperimentsPanel() {
                   </p>
                   <label className="modal-field" htmlFor={aiDescriptionId}>
                     <span className="modal-field-label">
-                      <span>描述你的思想实验</span>
+                      <span>情境描述（可选）</span>
                       <span>{aiDescription.length}/600</span>
                     </span>
                     <textarea
@@ -202,7 +232,7 @@ export function ExperimentsPanel() {
                         setAiDescription(event.target.value)
                         if (createError) setCreateError('')
                       }}
-                      placeholder="说清楚：实验里有什么对象、谁在观察或检验、争的是什么。例如：一台机器能完美模拟我已故亲人的对话，我知道它是程序，但每次回应都恰到好处——它算不算在安慰我？"
+                      placeholder="补充情境：实验里有什么对象、谁在观察或检验、争的是什么。例如：一台机器能完美模拟我已故亲人的对话，我知道它是程序，但每次回应都恰到好处——它算不算在安慰我？"
                       maxLength={600}
                       rows={5}
                       disabled={busy}
@@ -228,7 +258,7 @@ export function ExperimentsPanel() {
                     />
                   </label>
                   <p className="exp-note">
-                    AI 会把描述拆解成场景组件和前提条件，整理情境说明、标出含混处，并生成本实验的质询视角。生成后可以在舞台右上角「自定义场景」里手动调整。
+                    AI 会围绕你的问题把描述拆解成场景组件和前提条件，整理情境说明、标出含混处，并生成本实验的质询视角。生成后可以在舞台右上角「自定义场景」里手动调整。
                   </p>
                 </>
               ) : (

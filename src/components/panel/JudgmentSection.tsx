@@ -5,6 +5,7 @@ export function JudgmentSection() {
   const experiment = useLabStore((state) => state.experiment)
   const revisionPending = useLabStore((state) => state.revisionPending)
   const updateClaim = useLabStore((state) => state.updateClaim)
+  const setQuestion = useLabStore((state) => state.setQuestion)
   const setStance = useLabStore((state) => state.setStance)
 
   if (!experiment) return null
@@ -18,6 +19,24 @@ export function JudgmentSection() {
         <span className="section-title" id="claim-heading">
           判断 / Claim
         </span>
+      </div>
+
+      <div>
+        <div className="field-label">
+          <span>问题</span>
+          <span>{(experiment.question ?? '').length}/120</span>
+        </div>
+        <textarea
+          className="claim-input question-input"
+          value={experiment.question ?? ''}
+          maxLength={120}
+          rows={2}
+          disabled={revisionPending}
+          onChange={(event) => setQuestion(event.target.value)}
+          placeholder="（待填写）"
+          aria-label="你想检验的问题"
+          spellCheck={false}
+        />
       </div>
 
       <div>

@@ -158,6 +158,31 @@ export type SceneSpec = z.infer<typeof SceneSpecSchema>
 export const ProbeStatusSchema = z.enum(['open', 'retained', 'answered', 'revised'])
 export type ProbeStatus = z.infer<typeof ProbeStatusSchema>
 
+export const ProbeTurnSchema = z.object({
+  id: z.string().min(1),
+  role: z.enum(['ai', 'user']),
+  kind: z.enum(['objection', 'question', 'reply', 'suggestion']),
+  text: z.string(),
+  createdAt: z.number(),
+})
+export type ProbeTurn = z.infer<typeof ProbeTurnSchema>
+
+export const ProbeSuggestionSchema = z.object({
+  text: z.string(),
+  claimRewrite: z.string().max(280).optional(),
+  conditionChanges: z
+    .array(
+      z.object({
+        conditionId: z.string().min(1),
+        value: z.boolean(),
+        why: z.string(),
+      }),
+    )
+    .max(4)
+    .optional(),
+})
+export type ProbeSuggestion = z.infer<typeof ProbeSuggestionSchema>
+
 export const ProbeSchema = z.object({
   id: z.string().min(1),
   createdAt: z.number(),
@@ -172,6 +197,9 @@ export const ProbeSchema = z.object({
   response: z.string().optional(),
   origin: z.enum(['local', 'ai']).optional(),
   model: z.string().optional(),
+  // Optional so probes created before the dialogue update still load.
+  turns: z.array(ProbeTurnSchema).optional(),
+  suggestion: ProbeSuggestionSchema.optional(),
 })
 export type Probe = z.infer<typeof ProbeSchema>
 
@@ -201,6 +229,8 @@ export const ExperimentSchema = z.object({
   subtitle: z.string().min(1),
   family: ExperimentFamilySchema,
   sceneSpec: SceneSpecSchema,
+  // Optional so experiments saved before the question-first entry stay readable.
+  question: z.string().max(120).optional(),
   claim: z.string(),
   stanceId: z.string().nullable(),
   probe: ProbeSchema.nullable(),
@@ -216,6 +246,11 @@ export const SnapshotSchema = z.object({
   stanceId: z.string().nullable(),
   conditions: z.record(z.string(), z.boolean()),
   probe: ProbeSchema.nullable(),
+  // Optional so snapshots created by older app versions remain readable.
+  sceneSpec: SceneSpecSchema.optional(),
+  question: z.string().max(120).optional(),
+  brief: ExperimentBriefSchema.optional(),
+  lens: ExperimentLensSchema.optional(),
 })
 export type Snapshot = z.infer<typeof SnapshotSchema>
 
