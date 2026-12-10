@@ -17,12 +17,15 @@ export function BetaGate({ onUnlock }: BetaGateProps) {
     if (busy) return
     setBusy(true)
     setError(false)
-    const ok = await verifyCode(code)
-    setBusy(false)
-    if (ok) {
-      onUnlock()
-    } else {
-      setError(true)
+    try {
+      const ok = await verifyCode(code)
+      if (ok) {
+        onUnlock()
+      } else {
+        setError(true)
+      }
+    } finally {
+      setBusy(false)
     }
   }
 

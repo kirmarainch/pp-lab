@@ -19,8 +19,13 @@ async function sha256Hex(text: string): Promise<string> {
 export async function verifyCode(input: string): Promise<boolean> {
   const code = normalizeCode(input)
   if (code.length !== 16) return false
-  const hash = await sha256Hex(code)
-  return BETA_CODE_HASHES.includes(hash)
+  try {
+    const hash = await sha256Hex(code)
+    return BETA_CODE_HASHES.includes(hash)
+  } catch {
+    // Web Crypto may be unavailable in restricted or insecure browser contexts.
+    return false
+  }
 }
 
 export function isBetaUnlocked(): boolean {

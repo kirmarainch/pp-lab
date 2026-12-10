@@ -26,6 +26,7 @@ export function BottomTrack() {
   const latest = revisions.at(-1)
   const selected =
     revisions.find((revision) => revision.id === selectedRevisionId) ?? latest
+  const selectedScene = selected?.snapshot.sceneSpec ?? experiment.sceneSpec
   const nextVersion = nextRevisionNumber(revisions)
   const defaultLabel = `实验版本 v${padVersion(nextVersion)}`
 
@@ -101,8 +102,14 @@ export function BottomTrack() {
               <span className="detail-time">{formatRecordTime(selected.createdAt)}</span>
             </div>
             <div className="detail-reason">{selected.reason}</div>
+            {selected.id !== latest?.id && (
+              <p className="detail-preview-note">历史预览 · 工作台未切换</p>
+            )}
+            {selected.snapshot.claim.trim() && (
+              <div className="detail-claim">当时的主张：{selected.snapshot.claim}</div>
+            )}
             <div className="detail-conditions">
-              {experiment.sceneSpec.conditions.map((condition) => (
+              {selectedScene.conditions.map((condition) => (
                 <span
                   key={condition.id}
                   className={`cond-chip ${

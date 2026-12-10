@@ -5623,3 +5623,19 @@ select.field-input {
 .probe-turn-text {
   white-space: pre-line;
 }
+
+/* ---------- version detail: history preview ---------- */
+
+.detail-preview-note {
+  margin: 0;
+  font-size: 9px;
+  letter-spacing: 0.12em;
+  color: var(--amber);
+}
+
+.detail-claim {
+  font-family: var(--serif);
+  font-size: 10.5px;
+  line-height: 1.7;
+  color: var(--text-soft);
+}
