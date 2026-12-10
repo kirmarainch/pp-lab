@@ -11,6 +11,7 @@ export function ProbeSection() {
   const applyProbeSuggestion = useLabStore((state) => state.applyProbeSuggestion)
   const dismissProbeSuggestion = useLabStore((state) => state.dismissProbeSuggestion)
   const resolveProbe = useLabStore((state) => state.resolveProbe)
+  const setAiPanelOpen = useLabStore((state) => state.setAiPanelOpen)
   const probeRunningExperimentId = useLabStore((state) => state.probeRunningExperimentId)
   const probeRunning = probeRunningExperimentId === experiment?.id
   const probeBusy = probeRunningExperimentId !== null
@@ -94,6 +95,10 @@ export function ProbeSection() {
   }
 
   const handleRunProbe = () => {
+    if (!aiKey) {
+      setAiPanelOpen(true)
+      return
+    }
     setMode('idle')
     setResponse('')
     runProbe()
@@ -115,7 +120,7 @@ export function ProbeSection() {
           <button type="button" className={`probe-launch ${probeRunning ? 'is-running' : ''}`} onClick={handleRunProbe} aria-busy={probeRunning} disabled={pending || revisionPending || probeBusy || mode !== 'idle'}>
             <span className="launch-label">
               <ProbeIcon />
-              {probeRunning ? '正在生成异议…' : aiKey ? '让 AI 对当前前提运行探针' : '对当前前提运行探针'}
+              {probeRunning ? '正在生成异议…' : aiKey ? '让 AI 对当前前提运行探针' : '连接 AI 后才能运行探针'}
             </span>
             {probeRunning ? <span className="probe-spinner" aria-hidden="true" /> : <ArrowRightIcon className="arrow" />}
           </button>
@@ -181,7 +186,8 @@ export function ProbeSection() {
                   type="button"
                   className="btn btn-primary"
                   onClick={() => setMode('reply')}
-                  disabled={pending || revisionPending || probeBusy}
+                  disabled={pending || revisionPending || probeBusy || !aiKey}
+                  title={aiKey ? undefined : '需要先连接 AI'}
                 >
                   回应
                 </button>
@@ -232,6 +238,11 @@ export function ProbeSection() {
                 {mode === 'reply' && (
                   <p className="probe-reply-hint">
                     回应只会追加一轮对话，不会终结探针；想收束时选「保留异议」或「修改前提」。
+                  </p>
+                )}
+                {!aiKey && (
+                  <p className="probe-reply-hint">
+                    探针由你自己的模型生成，没有连接 AI 时无法运行或继续追问。
                   </p>
                 )}
                 <div className="response-actions">
@@ -332,7 +343,7 @@ export function ProbeSection() {
           <button type="button" className={`probe-launch ${probeRunning ? 'is-running' : ''}`} onClick={handleRunProbe} aria-busy={probeRunning} disabled={pending || revisionPending || probeBusy || mode !== 'idle'}>
             <span className="launch-label">
               <ProbeIcon />
-              {probeRunning ? '正在生成异议…' : stale ? '对当前前提重新探针' : '再运行一次探针'}
+              {probeRunning ? '正在生成异议…' : !aiKey ? '连接 AI 后才能重新探针' : stale ? '对当前前提重新探针' : '再运行一次探针'}
             </span>
             {probeRunning ? <span className="probe-spinner" aria-hidden="true" /> : <ArrowRightIcon className="arrow" />}
           </button>

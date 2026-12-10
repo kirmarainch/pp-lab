@@ -1,6 +1,6 @@
 import { PROBE_PLACEHOLDER, resolveStanceById, type Stance } from './content'
 import { newId } from './id'
-import type { ExperimentLens, Probe, ProbeSuggestion, ProbeTurn, SceneSpec, Theory } from './schema'
+import type { ExperimentLens, Probe, ProbeTurn, SceneSpec, Theory } from './schema'
 
 const NO_PREMISE_TARGET = '（未开启任何前提：针对主张本身提问）'
 
@@ -95,42 +95,5 @@ export function runPremiseProbe(input: ProbeInput): Probe {
       createTurn('ai', 'objection', objection, now),
       createTurn('ai', 'question', question, now),
     ],
-  }
-}
-
-export interface LocalProbeReply {
-  question: string
-  suggestion?: ProbeSuggestion
-}
-
-/**
- * 没有连接 AI 时的追问：只复述立场卡已有的追问，并给一条不编造内容的保守建议
- * （关掉目标前提，检验主张是否还成立）。
- */
-export function runLocalProbeReply(input: {
-  probe: Probe
-  stanceId: string | null
-  sceneSpec: SceneSpec
-  lens?: ExperimentLens | null
-  theories?: Theory[]
-}): LocalProbeReply {
-  const stance = resolveStanceById(input.lens, input.stanceId, input.theories ?? [])
-  const question = stance
-    ? `（本地规则）这个立场还会追问：${stance.lens}`
-    : '（本地规则）还没有选择立场，无法继续追问；可以先选一个立场，或连接 AI。'
-
-  const target = input.sceneSpec.conditions.find(
-    (condition) => condition.id === input.probe.targetConditionId && condition.value,
-  )
-  if (!target) return { question }
-
-  return {
-    question,
-    suggestion: {
-      text: '试试关掉目标前提，看你的主张是否还成立。',
-      conditionChanges: [
-        { conditionId: target.id, value: false, why: '关掉它，检验主张是否依赖这条前提。' },
-      ],
-    },
   }
 }

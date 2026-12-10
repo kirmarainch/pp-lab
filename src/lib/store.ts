@@ -3,7 +3,7 @@ import { db } from './db'
 import { createSeedExperiment, initialConditionsNote } from './seed'
 import { createExperimentFromTemplate, FAMILY_LABEL } from './templates'
 import { newId } from './id'
-import { runPremiseProbe, runLocalProbeReply, createTurn, withTurns } from './probe'
+import { runPremiseProbe, createTurn, withTurns } from './probe'
 import { theoryStanceId } from './content'
 import {
   generateAiProbe,
@@ -491,6 +491,11 @@ export const useLabStore = create<LabStore>()((set, get) => {
     runProbe: () => {
       const experiment = get().experiment
       if (!experiment || get().revisionPending || get().probeRunningExperimentId !== null) return
+      const { aiKey, aiConfig } = get()
+      if (!aiKey) {
+        notify('请先在顶栏「连接 AI」里填写密钥，探针需要 AI 才能运行。')
+        return
+      }
       const localProbe = runPremiseProbe({
         claim: experiment.claim,
         sceneSpec: experiment.sceneSpec,
@@ -498,12 +503,6 @@ export const useLabStore = create<LabStore>()((set, get) => {
         lens: experiment.lens,
         theories: experiment.theories,
       })
-      const { aiKey, aiConfig } = get()
-      if (!aiKey) {
-        commit({ ...experiment, probe: localProbe, updatedAt: Date.now() }, true)
-        notify('探针已生成。')
-        return
-      }
       const experimentId = experiment.id
       set({ probeRunningExperimentId: experimentId })
       void (async () => {
@@ -536,10 +535,7 @@ export const useLabStore = create<LabStore>()((set, get) => {
           notify('AI 探针已生成。')
         } catch (error) {
           const message = error instanceof Error ? error.message : 'AI 探针生成失败。'
-          const current = get().experiment
-          if (!current || current.id !== experimentId) return
-          commit({ ...current, probe: localProbe, updatedAt: Date.now() }, true)
-          notify(`${message} 已改用本地探针。`)
+          notify(message)
         } finally {
           if (get().probeRunningExperimentId === experimentId) {
             set({ probeRunningExperimentId: null })
@@ -549,7 +545,7 @@ export const useLabStore = create<LabStore>()((set, get) => {
     },
 
     replyToProbe: async (reply) => {
-      const { experiment, revisionPending, probeRunningExperimentId } = get()
+      const { experiment, revisionPending, probeRunningExperimentId, aiKey, aiConfig } = get()
       if (!experiment?.probe || experiment.probe.status !== 'open') return false
       if (revisionPending || probeRunningExperimentId !== null) return false
       const text = reply.trim()
@@ -557,87 +553,52 @@ export const useLabStore = create<LabStore>()((set, get) => {
         notify('请先写下你的回应。')
         return false
       }
-
-      // 回应只是对话的一轮：不终结探针，也不写版本。
-      const withReply: Experiment = {
-        ...experiment,
-        probe: withTurns(experiment.probe, [createTurn('user', 'reply', text)]),
-        updatedAt: Date.now(),
+      if (!aiKey) {
+        notify('请先在顶栏「连接 AI」里填写密钥，探针需要 AI 才能继续追问。')
+        return false
       }
-      commit(withReply, true)
 
-      const appendLocal = (current: Experiment, message: string) => {
-        const local = runLocalProbeReply({
-          probe: current.probe!,
-          stanceId: current.stanceId,
-          sceneSpec: current.sceneSpec,
-          lens: current.lens,
-          theories: current.theories,
+      const experimentId = experiment.id
+      const userTurn = createTurn('user', 'reply', text)
+      const history = [...(experiment.probe.turns ?? []), userTurn]
+      set({ probeRunningExperimentId: experimentId })
+      try {
+        const generated = await generateAiProbeReply(aiConfig, aiKey, {
+          title: experiment.title,
+          claim: experiment.claim,
+          sceneSpec: experiment.sceneSpec,
+          stanceId: experiment.stanceId,
+          targetConditionId: experiment.probe.targetConditionId,
+          turns: history.map((turn) => ({ role: turn.role, text: turn.text })),
+          lens: experiment.lens,
+          theories: experiment.theories,
         })
-        const turns = [createTurn('ai', 'question', local.question)]
-        if (local.suggestion) turns.push(createTurn('ai', 'suggestion', local.suggestion.text))
-        const probe = withTurns(current.probe!, turns)
+        const current = get().experiment
+        if (!current?.probe || current.id !== experimentId) return false
+        // 回应只是对话的一轮：不终结探针，也不写版本；AI 追问成功才一起落库。
+        const turns = [userTurn]
+        if (generated.objection) turns.push(createTurn('ai', 'objection', generated.objection))
+        turns.push(createTurn('ai', 'question', generated.question))
+        if (generated.suggestion) turns.push(createTurn('ai', 'suggestion', generated.suggestion.text))
+        const probe = withTurns(current.probe, turns)
         commit(
           {
             ...current,
-            probe: local.suggestion ? { ...probe, suggestion: local.suggestion } : probe,
+            probe: generated.suggestion ? { ...probe, suggestion: generated.suggestion } : probe,
             updatedAt: Date.now(),
           },
           true,
         )
-        notify(message)
-      }
-
-      const { aiKey, aiConfig } = get()
-      if (!aiKey) {
-        appendLocal(withReply, '已追加一轮（本地规则）。')
+        notify('AI 已回应。')
         return true
-      }
-
-      const experimentId = experiment.id
-      set({ probeRunningExperimentId: experimentId })
-      void (async () => {
-        try {
-          const generated = await generateAiProbeReply(aiConfig, aiKey, {
-            title: experiment.title,
-            claim: experiment.claim,
-            sceneSpec: experiment.sceneSpec,
-            stanceId: experiment.stanceId,
-            targetConditionId: experiment.probe?.targetConditionId,
-            turns: withReply.probe!.turns!.map((turn) => ({ role: turn.role, text: turn.text })),
-            lens: experiment.lens,
-            theories: experiment.theories,
-          })
-          const current = get().experiment
-          if (!current?.probe || current.id !== experimentId) return
-          const turns = []
-          if (generated.objection) turns.push(createTurn('ai', 'objection', generated.objection))
-          turns.push(createTurn('ai', 'question', generated.question))
-          if (generated.suggestion) {
-            turns.push(createTurn('ai', 'suggestion', generated.suggestion.text))
-          }
-          const probe = withTurns(current.probe, turns)
-          commit(
-            {
-              ...current,
-              probe: generated.suggestion ? { ...probe, suggestion: generated.suggestion } : probe,
-              updatedAt: Date.now(),
-            },
-            true,
-          )
-          notify('AI 已回应。')
-        } catch (error) {
-          const message = error instanceof Error ? error.message : 'AI 追问失败。'
-          const current = get().experiment
-          if (!current?.probe || current.id !== experimentId) return
-          appendLocal(current, `${message} 已改用本地追问。`)
-        } finally {
-          if (get().probeRunningExperimentId === experimentId) {
-            set({ probeRunningExperimentId: null })
-          }
+      } catch (error) {
+        notify(error instanceof Error ? error.message : 'AI 追问失败。')
+        return false
+      } finally {
+        if (get().probeRunningExperimentId === experimentId) {
+          set({ probeRunningExperimentId: null })
         }
-      })()
-      return true
+      }
     },
 
     applyProbeSuggestion: async () => {
@@ -1093,7 +1054,7 @@ export const useLabStore = create<LabStore>()((set, get) => {
     disconnectAi: () => {
       saveApiKey('')
       set({ aiKey: '', aiStatus: 'off' })
-      notify('已断开 AI，探针恢复为本地规则。')
+      notify('已断开 AI。')
     },
 
     notify,
